@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tin Trunk</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <img src="/logo.svg" alt="" width="40" height="40">
+  <h1>Tin Trunk</h1>
+  <button id="quit" type="button">Quit</button>
+</header>
+<main>
+  <form id="search">
+    <label class="wide">Search all chats <input name="query" type="search" autofocus required></label>
+    <label>From <input name="from"></label>
+    <label>Chat <input name="chat"></label>
+    <label>App <input name="app" placeholder="whatsapp"></label>
+    <label>On or after <input name="after" type="date"></label>
+    <label>Before <input name="before" type="date"></label>
+    <label class="check"><input name="exact" type="checkbox" value="1"> Exact words only</label>
+    <button>Search</button>
+  </form>
+  <p id="message" role="status"></p>
+  <div id="results"></div>
+</main>
+</body>
+</html>
