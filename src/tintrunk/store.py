@@ -74,8 +74,10 @@ def _make_private(home: Path) -> None:
         system = Path(os.environ["SYSTEMROOT"], "System32")
         user = subprocess.run([system / "whoami.exe"], capture_output=True, text=True, check=True)
         grant = f"{user.stdout.strip()}:(OI)(CI)F"
-        command = [str(system / "icacls.exe"), str(home), "/inheritance:r", "/grant:r", grant]
-        subprocess.run(command, capture_output=True, check=True)
+        # The folder can have entries for other accounts, so /reset removes them first.
+        for change in (["/reset"], ["/inheritance:r", "/grant:r", grant]):
+            command = [str(system / "icacls.exe"), str(home), *change]
+            subprocess.run(command, capture_output=True, check=True)
     else:
         home.chmod(0o700)
         os.close(os.open(home / FILE, os.O_CREAT | os.O_EXCL, 0o600))

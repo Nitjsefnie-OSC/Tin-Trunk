@@ -136,6 +136,16 @@ def test_database_is_private(con: sqlite3.Connection, tmp_path: Path) -> None:
         assert os.stat(file.parent).st_mode & 0o777 == 0o700
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="icacls is a Windows tool")
+def test_open_folder_becomes_private(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    subprocess.run(["icacls", home, "/grant", "*S-1-1-0:(OI)(CI)F"], check=True)  # everyone
+    store.connect(home).close()
+    shown = subprocess.run(["icacls", home / store.FILE], capture_output=True, text=True).stdout
+    assert shown.count(":(") == 1
+
+
 def test_folder_with_other_files_is_refused(tmp_path: Path) -> None:
     (tmp_path / "photo.jpg").touch()
     with pytest.raises(TinTrunkError, match="other files"):
