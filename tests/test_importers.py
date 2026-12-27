@@ -1,8 +1,9 @@
 """One test for each importer: the fake chat goes in, and the same messages come out."""
 
+import json
 import socket
 import sqlite3
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -58,6 +59,95 @@ def test_instagram(tmp_path: Path) -> None:
     name, got = read(tmp_path, "x.zip", trunkgen.instagram("Asha 🌻", trunkgen.CHAT))
     assert (name, got[0].chat, texts(got[::-1])) == ("instagram", "Asha 🌻", EXPECTED)
     assert got[-1].sent_at == trunkgen.START.astimezone(UTC)
+
+
+def test_google_chat(tmp_path: Path) -> None:
+    name, got = read(tmp_path, "takeout.zip", trunkgen.google_chat("Ravi", trunkgen.CHAT))
+    assert (name, got[0].chat, texts(got)) == ("google_chat", "Ravi", EXPECTED)
+    assert got[0].sent_at == trunkgen.START.replace(tzinfo=UTC)
+
+
+def test_google_chat_space_and_attachments(tmp_path: Path) -> None:
+    folder = "Takeout/Google Chat/Groups/Space samplespace"
+    info = {"name": "Weekend Plan", "members": [{"name": "Asha"}, {"name": "Meera"}]}
+    messages = {
+        "messages": [
+            {
+                "creator": {"name": "Meera", "email": "meera@example.com"},
+                "created_date": "Thursday, 13 June 2024 at 14:05:00 UTC",
+                "attached_files": [{"export_name": "File sample.png"}],
+                "message_id": "one",
+            },
+            {
+                "creator": {"name": "Asha", "email": "asha@example.com"},
+                "created_date": "Thursday, June 13, 2024 at 2:06:00\u202fPM UTC",
+                "text": "yeh wala theek hai",
+                "attached_files": [{"export_name": "File sample.png"}],
+                "message_id": "two",
+            },
+        ]
+    }
+    other = {"messages": [{"creator": {"name": "Nobody"}, "text": "not chat"}]}
+    files = {
+        f"{folder}/group_info.json": json.dumps(info).encode(),
+        f"{folder}/messages.json": json.dumps(messages).encode(),
+        f"{folder}/File sample.png": b"not really a png",
+        "Takeout/Other/messages.json": json.dumps(other).encode(),
+    }
+    name, got = read(tmp_path, "takeout.zip", files)
+    assert name == "google_chat"
+    assert [(m.chat, m.sender, m.body) for m in got] == [
+        ("Weekend Plan", "Meera", "[attachment] File sample.png"),
+        ("Weekend Plan", "Asha", "yeh wala theek hai"),
+    ]
+    assert got[0].sent_at == datetime(2024, 6, 13, 14, 5, tzinfo=UTC)
+    assert [m.attachment for m in got] == [f"{folder}/File sample.png"] * 2
+
+
+def test_google_chat_without_group_info(tmp_path: Path) -> None:
+    folder = "Takeout/Google Chat/Groups/DM sampledm"
+    messages = {
+        "messages": [
+            {
+                "creator": {"name": "Asha"},
+                "created_date": "Thursday, June 13, 2024 at 2:05:00 PM UTC",
+                "text": "namaste",
+                "message_id": "one",
+            }
+        ]
+    }
+    files = {f"{folder}/messages.json": json.dumps(messages).encode()}
+    name, got = read(tmp_path, "takeout.zip", files)
+    assert (name, [(m.chat, m.sender, m.body) for m in got]) == (
+        "google_chat",
+        [("Google Chat", "Asha", "namaste")],
+    )
+
+
+def test_google_chat_unknown_date(tmp_path: Path) -> None:
+    folder = "Takeout/Google Chat/Groups/DM sampledm"
+    messages = {
+        "messages": [{"creator": {"name": "Asha"}, "created_date": "not a date", "text": "SECRET"}]
+    }
+    files = {f"{folder}/messages.json": json.dumps(messages).encode()}
+    with pytest.raises(TinTrunkError, match="message 1") as error:
+        read(tmp_path, "takeout.zip", files)
+    assert f"{folder}/messages.json" in str(error.value)
+    assert "SECRET" not in str(error.value)
+
+
+def test_google_chat_wins_over_mail_in_one_archive(con: sqlite3.Connection, tmp_path: Path) -> None:
+    mail = {"Takeout/Mail/All mail.mbox": trunkgen.mbox("Family", trunkgen.CHAT)["mail.mbox"]}
+    path = tmp_path / "takeout.zip"
+    path.write_bytes(trunkgen.zipped(trunkgen.google_chat("Ravi", trunkgen.CHAT) | mail))
+    assert pipeline.add(con, path).app == "google_chat"
+
+
+def test_google_chat_second_import_adds_nothing(con: sqlite3.Connection, tmp_path: Path) -> None:
+    path = tmp_path / "takeout.zip"
+    path.write_bytes(trunkgen.zipped(trunkgen.google_chat("Ravi", trunkgen.CHAT)))
+    assert pipeline.add(con, path).added == len(trunkgen.CHAT)
+    assert pipeline.add(con, path).added == 0
 
 
 def test_mbox_standalone_and_second_import(tmp_path: Path, con: sqlite3.Connection) -> None:
