@@ -170,6 +170,44 @@ def google_chat(chat: str, lines: list[Line]) -> dict[str, bytes]:
     }
 
 
+def telegram_chat(chat: str, lines: list[Line], chat_id: int = 42) -> dict[str, object]:
+    """One chat of a Telegram export. It starts with a service message."""
+    service = {"id": 1, "type": "service", "action": "create_group", "text": "", "title": chat}
+    messages = [
+        {
+            "id": i,
+            "type": "message",
+            "date": f"{when:%Y-%m-%dT%H:%M:%S}",
+            "date_unixtime": str(int(when.timestamp())),
+            "from": who,
+            "from_id": f"user{who}",
+            "text": text,
+            "text_entities": [{"type": "plain", "text": text}],
+        }
+        for i, (when, who, text) in enumerate(lines, start=2)
+    ]
+    return {
+        "name": chat,
+        "type": "private_group",
+        "id": chat_id,
+        "messages": [service, *messages],
+    }
+
+
+def telegram(*chats: dict[str, object]) -> dict[str, bytes]:
+    """An export of one chat, or of all chats if there is more than one."""
+    data: dict[str, object] = chats[0]
+    if len(chats) > 1:
+        data = {
+            "about": "Made by trunkgen",
+            "personal_information": {"user_id": 7, "first_name": "Asha"},
+            "contacts": {"about": "", "list": [{"user_id": 8, "first_name": "Ravi"}]},
+            "chats": {"about": "", "list": chats[:-1]},
+            "left_chats": {"about": "", "list": chats[-1:]},
+        }
+    return {"result.json": json.dumps(data, ensure_ascii=False, indent=1).encode()}
+
+
 def main() -> None:
     folder = Path(sys.argv[1] if len(sys.argv) > 1 else "samples")
     folder.mkdir(parents=True, exist_ok=True)
@@ -178,6 +216,7 @@ def main() -> None:
         "WhatsApp Chat - Family.zip": whatsapp_iphone(CHAT),
         "instagram.zip": instagram("Asha 🌻", CHAT),
         "takeout.zip": google_chat("Ravi", CHAT),
+        "telegram.zip": telegram(telegram_chat("Asha", CHAT)),
     }
     for name, files in samples.items():
         (folder / name).write_bytes(zipped(files))
