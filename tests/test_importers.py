@@ -12,7 +12,7 @@ import trunkgen
 from tintrunk import pipeline
 from tintrunk.errors import TinTrunkError
 from tintrunk.export import Export
-from tintrunk.importers import IMPORTERS, Message
+from tintrunk.importers import IMPORTERS, Message, telegram
 
 
 def read(tmp_path: Path, name: str, files: dict[str, bytes]) -> tuple[str, list[Message]]:
@@ -59,6 +59,89 @@ def test_instagram(tmp_path: Path) -> None:
     name, got = read(tmp_path, "x.zip", trunkgen.instagram("Asha 🌻", trunkgen.CHAT))
     assert (name, got[0].chat, texts(got[::-1])) == ("instagram", "Asha 🌻", EXPECTED)
     assert got[-1].sent_at == trunkgen.START.astimezone(UTC)
+
+
+@pytest.mark.parametrize("chunk", [1, telegram.CHUNK])  # 1 cuts the file at each character
+def test_telegram(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chunk: int) -> None:
+    monkeypatch.setattr(telegram, "CHUNK", chunk)
+    one = trunkgen.telegram_chat("Asha", trunkgen.CHAT)
+    name, got = read(tmp_path, "x.zip", trunkgen.telegram(one))
+    assert (name, got[0].chat, texts(got)) == ("telegram", "Asha", EXPECTED)
+    assert (got[0].sent_at, got[0].source_id) == (trunkgen.START, "42/2")
+    two = trunkgen.telegram_chat("Family", trunkgen.CHAT, 43)
+    left = trunkgen.telegram_chat("Old group", trunkgen.CHAT, 44)
+    _, got = read(tmp_path, "all.zip", trunkgen.telegram(one, two, left))
+    assert texts(got) == EXPECTED * 3
+    assert list(dict.fromkeys(m.chat for m in got)) == ["Asha", "Family", "Old group"]
+    assert len({m.source_id for m in got}) == len(got)
+
+
+def test_telegram_folder_and_file(tmp_path: Path, con: sqlite3.Connection) -> None:
+    chat = trunkgen.telegram_chat("Asha", trunkgen.CHAT)
+    folder = tmp_path / "ChatExport_2025-03-14"
+    (folder / "files").mkdir(parents=True)
+    (folder / "result.json").write_bytes(trunkgen.telegram(chat)["result.json"])
+    # Files that somebody sent in the chat do not count as an export.
+    (folder / "files" / "result.json").write_text("{}")
+    (folder / "files" / "WhatsApp Chat with A.txt").write_text("hello")
+    first = pipeline.add(con, folder)
+    assert (first.app, first.added) == ("telegram", len(EXPECTED))
+    assert first.skipped == {"service messages": 1}
+    assert pipeline.add(con, folder / "result.json").added == 0
+
+
+def test_telegram_fields(tmp_path: Path) -> None:
+    base = {"type": "message", "date": "2025-03-14T21:05:00", "from": "Ravi", "from_id": "user8"}
+    parts = ["see ", {"type": "link", "text": "https://example.com"}, {"type": "bold", "text": "!"}]
+    chat = {
+        "type": "saved_messages",
+        "id": 7,
+        "messages": [
+            {**base, "id": 1, "text": parts},
+            {**base, "id": 2, "text": "yes", "from": None, "reply_to_message_id": 1},
+            {**base, "id": 3, "text": "no", "reply_to_message_id": 1, "reply_to_peer_id": "user9"},
+            {**base, "id": 4, "text": "", "photo": "photos/a.jpg"},
+            {**base, "id": 5, "text": "", "file": "(File not included. Change settings.)"},
+            {"id": 6, "type": "unsupported"},
+        ],
+    }
+    path = tmp_path / "x.zip"
+    files = {"Export/result.json": json.dumps(chat).encode(), "Export/photos/a.jpg": b"x"}
+    path.write_bytes(trunkgen.zipped(files))
+    with Export(path) as export:
+        got = list(telegram.Telegram().read(export))
+        assert export.skipped == {"messages without text": 2}
+    assert [m.body for m in got] == ["see https://example.com!", "yes", "no", ""]
+    assert {m.chat for m in got} == {"Saved Messages"}
+    assert got[0].sent_at == datetime(2025, 3, 14, 21, 5)  # an old export has no time zone
+    assert got[1].sender == "user8"
+    assert [m.reply_to for m in got] == [None, "7/1", None, None]
+    assert got[3].attachment == "Export/photos/a.jpg"
+    chat = {"name": None, **chat, "type": "personal_chat"}
+    assert read(tmp_path, "x.zip", {"result.json": json.dumps(chat).encode()})[1][0].chat == "7"
+
+
+def test_telegram_broken_file(
+    tmp_path: Path, con: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines = [(trunkgen.START, "Asha", "SECRET " * 50)] * 3
+    data = trunkgen.telegram(trunkgen.telegram_chat("Asha", lines))["result.json"]
+    path = tmp_path / "result.json"
+    path.write_bytes(data[:-200])  # the file is not complete
+    with pytest.raises(TinTrunkError, match=r"result\.json: ") as error:
+        pipeline.add(con, path)
+    assert "SECRET" not in str(error.value)
+    assert con.execute("SELECT count(*) FROM messages").fetchone()[0] == 0
+    path.write_bytes(data)
+    monkeypatch.setattr(telegram, "CHUNK", 64)
+    monkeypatch.setattr(telegram, "MAX_VALUE", 300)  # one message is too large
+    with pytest.raises(TinTrunkError):
+        pipeline.add(con, path)
+
+
+def test_other_result_json_is_not_telegram(tmp_path: Path) -> None:
+    files = trunkgen.whatsapp("Asha", trunkgen.CHAT) | {"result.json": b'{"name": "x", "score": 1}'}
+    assert read(tmp_path, "x.zip", files)[0] == "whatsapp"
 
 
 def test_google_chat(tmp_path: Path) -> None:
