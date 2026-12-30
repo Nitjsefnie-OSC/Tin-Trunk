@@ -9,10 +9,11 @@ from pathlib import Path
 import pytest
 import trunkgen
 
+from tintrunk import export as export_module
 from tintrunk import pipeline
 from tintrunk.errors import TinTrunkError
 from tintrunk.export import Export
-from tintrunk.importers import IMPORTERS, Message, sms, telegram
+from tintrunk.importers import IMPORTERS, Message, google_chat, json_reader, sms, telegram
 
 
 def read(tmp_path: Path, name: str, files: dict[str, bytes]) -> tuple[str, list[Message]]:
@@ -61,9 +62,9 @@ def test_instagram(tmp_path: Path) -> None:
     assert got[-1].sent_at == trunkgen.START.astimezone(UTC)
 
 
-@pytest.mark.parametrize("chunk", [1, telegram.CHUNK])  # 1 cuts the file at each character
+@pytest.mark.parametrize("chunk", [1, json_reader.CHUNK])  # 1 cuts the file at each character
 def test_telegram(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chunk: int) -> None:
-    monkeypatch.setattr(telegram, "CHUNK", chunk)
+    monkeypatch.setattr(json_reader, "CHUNK", chunk)
     one = trunkgen.telegram_chat("Asha", trunkgen.CHAT)
     name, got = read(tmp_path, "x.zip", trunkgen.telegram(one))
     assert (name, got[0].chat, texts(got)) == ("telegram", "Asha", EXPECTED)
@@ -133,8 +134,8 @@ def test_telegram_broken_file(
     assert "SECRET" not in str(error.value)
     assert con.execute("SELECT count(*) FROM messages").fetchone()[0] == 0
     path.write_bytes(data)
-    monkeypatch.setattr(telegram, "CHUNK", 64)
-    monkeypatch.setattr(telegram, "MAX_VALUE", 300)  # one message is too large
+    monkeypatch.setattr(json_reader, "CHUNK", 64)
+    monkeypatch.setattr(json_reader, "MAX_VALUE", 300)  # one message is too large
     with pytest.raises(TinTrunkError):
         pipeline.add(con, path)
 
@@ -217,6 +218,67 @@ def test_google_chat_unknown_date(tmp_path: Path) -> None:
         read(tmp_path, "takeout.zip", files)
     assert f"{folder}/messages.json" in str(error.value)
     assert "SECRET" not in str(error.value)
+
+
+@pytest.mark.parametrize("chunk", [1, json_reader.CHUNK])  # 1 cuts the file at each character
+def test_google_chat_larger_than_the_json_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chunk: int
+) -> None:
+    monkeypatch.setattr(json_reader, "CHUNK", chunk)
+    files = trunkgen.google_chat("Ravi", trunkgen.CHAT)
+    monkeypatch.setattr(export_module, "MAX_JSON", 1000)
+    assert max(map(len, files.values())) > 1000
+    name, got = read(tmp_path, "takeout.zip", files)
+    assert (name, got[0].chat, texts(got)) == ("google_chat", "Ravi", EXPECTED)
+
+
+@pytest.mark.parametrize(
+    ("data", "bodies", "skipped"),
+    [
+        ("[]", [], {"conversations that could not be read": 1}),
+        ("7", [], {"conversations that could not be read": 1}),
+        ('{"topic": {"a": [1]}}', [], {"conversations that could not be read": 1}),
+        ('{"messages": {"a": 1}}', [], {"conversations that could not be read": 1}),
+        ('{"messages": []}', [], {}),
+        (
+            '{"a": [{}], "messages": [7, MESSAGE], "b": 1}',
+            ["hi"],
+            {"messages that could not be read": 1},
+        ),
+        ("\ufeff" + '{"messages": [MESSAGE]}', ["hi"], {}),
+    ],
+)
+def test_google_chat_file_of_another_shape(
+    tmp_path: Path, data: str, bodies: list[str], skipped: dict[str, int]
+) -> None:
+    message = {
+        "creator": {"name": "Asha"},
+        "created_date": "Friday, March 14, 2025 at 9:05:00 PM UTC",
+        "text": "hi",
+    }
+    path = tmp_path / "takeout.zip"
+    text = data.replace("MESSAGE", json.dumps(message))
+    path.write_bytes(
+        trunkgen.zipped({"Google Chat/Groups/DM sampledm/messages.json": text.encode()})
+    )
+    with Export(path) as export:
+        got = list(google_chat.GoogleChat().read(export))
+        assert ([m.body for m in got], export.skipped) == (bodies, skipped)
+
+
+@pytest.mark.parametrize(("keep", "more"), [(-1, b""), (-60, b""), (None, b"}")])
+def test_google_chat_broken_file(
+    tmp_path: Path, con: sqlite3.Connection, keep: int | None, more: bytes
+) -> None:
+    files = trunkgen.google_chat("Ravi", [(trunkgen.START, "Asha", "SECRET " * 50)] * 3)
+    broken = next(n for n in files if n.endswith("messages.json"))
+    files[broken] = files[broken][:keep] + more
+    path = tmp_path / "takeout.zip"
+    path.write_bytes(trunkgen.zipped(files))
+    with pytest.raises(TinTrunkError, match=r"messages\.json: ") as error:
+        pipeline.add(con, path)
+    assert "SECRET" not in str(error.value)
+    assert con.execute("SELECT count(*) FROM messages").fetchone()[0] == 0
 
 
 def test_google_chat_wins_over_mail_in_one_archive(con: sqlite3.Connection, tmp_path: Path) -> None:

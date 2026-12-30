@@ -19,6 +19,7 @@ from typing import Any
 
 from ..export import Export
 from .base import Importer, Message
+from .json_reader import JsonReader
 
 # Takeout writes the day and month in words, in the order the account
 # language uses, and stamps the time in UTC.
@@ -147,6 +148,26 @@ def _body(item: dict[str, Any]) -> tuple[str, str | None]:
     return body, attachment
 
 
+def _items(export: Export, name: str) -> Iterator[Any]:
+    """The messages of one conversation. The file can be larger than the memory."""
+    found = False
+    with export.open(name) as file:
+        data = JsonReader(file, export)
+        if data.is_next("{"):
+            for key in data.keys():
+                if key == "messages" and data.is_next("["):
+                    found = True
+                    for _ in data.items():
+                        yield data.value()
+                else:
+                    data.skip()
+        else:
+            data.skip()
+        data.end()
+    if not found:
+        export.skipped["conversations that could not be read"] += 1
+
+
 class GoogleChat(Importer):
     name = "google_chat"
 
@@ -160,11 +181,7 @@ class GoogleChat(Importer):
             info_name = str(PurePosixPath(name).with_name("group_info.json"))
             info = export.json(info_name) if info_name in known else None
             chat = _chat_name(info, _parts(name)[-2], owner)
-            data = export.json(name)
-            if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
-                export.skipped["conversations that could not be read"] += 1
-                continue
-            for position, item in enumerate(data["messages"], start=1):
+            for position, item in enumerate(_items(export, name), start=1):
                 if not isinstance(item, dict):
                     export.skipped["messages that could not be read"] += 1
                     continue

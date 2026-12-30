@@ -129,6 +129,7 @@ The second `add` must say `0 new`. Then import your own export in the same way a
 | `export.names()` | The path of each file, with `/` between folders |
 | `export.lines(name)` | A text file. Gives the line number and the text. |
 | `export.json(name)` | A JSON file of up to 32 MB |
+| `JsonReader(file, export)` | A larger JSON file, one value at a time. It is in [`json_reader.py`](../src/tintrunk/importers/json_reader.py). |
 | `export.open(name)` | Everything else, as bytes. For example, XML with `iterparse`. |
 | `export.name` | The name of the ZIP, folder or file that the user chose |
 | `export.skipped["stickers"] += 1` | The summary then says `skipped 1 stickers` |
