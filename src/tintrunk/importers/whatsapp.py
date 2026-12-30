@@ -19,6 +19,11 @@ LINE = re.compile(
     r"[\u200e\u200f]*\[?(\d{1,2})/(\d{1,2})/(\d{4}|\d{2}), (\d{1,2}):(\d{2})(?::(\d{2}))?"
     r"(?:\s?([AaPp])\.?[Mm]\.?)?(?:\]| -) (.*)"
 )
+# A name in quote signs, as in: Asha changed the group name to "Trip: Goa". The length limit keeps
+# a line of many quote signs fast. A straight sign after a letter or a digit opens nothing: 5" Pete
+QUOTED = r"(?<!\w)([\"”]).{1,200}?\2(?!\w)|“.{1,200}?”|„.{1,200}?[“”]|«.{1,200}?»|「.{1,200}?」"
+# The sender ends at the first colon outside of such a name. A system line has no such colon.
+SENDER = re.compile(rf"((?>{QUOTED}|.)*?): (.*)")
 ATTACHED = re.compile(r"\u200e?(?:<attached: (.+?)>|(.+?) \(file attached\))")
 
 
@@ -43,11 +48,9 @@ class WhatsApp:
                 if message:
                     yield _finish(message, more)
                 message, more = None, []
-                sender, colon, body = match[8].partition(": ")
-                if colon:
-                    message = Message(
-                        chat, sender.strip("\u200e\u200f"), _time(match, export), body
-                    )
+                if said := SENDER.match(match[8]):
+                    sender = said[1].strip("\u200e\u200f")
+                    message = Message(chat, sender, _time(match, export), said[3])
                 else:
                     export.skipped["system messages"] += 1  # for example "Asha joined"
             if message:

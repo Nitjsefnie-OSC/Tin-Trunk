@@ -35,7 +35,7 @@ A ZIP file can be a trap. A small one can unpack to a huge amount of data, or it
 
 Each app has one file. An importer knows only the format of its app. It does not write to the main database.
 
-The WhatsApp file is plain text. A line that starts with a date is a new message. A line without a date is a part of the message before it.
+The WhatsApp file is plain text. A line that starts with a date is a new message. A line without a date is a part of the message before it. The sender is the text before the first colon. A line without one, such as `Asha joined`, is from WhatsApp itself and is skipped. A colon in quote signs does not count, because the name of a group can have one.
 
 The Instagram file has broken text: `कल` looks like `à¤à¤²`. The app wrote each byte as its own letter. The function `fix_text` joins the bytes again.
 
