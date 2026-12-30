@@ -34,7 +34,7 @@ Measured on 30 December 2026 on the runners of GitHub Actions (4 CPUs), with 200
 | Windows Server 2025, 3.11 | AMD EPYC 9V45 | 5.8 | 5.5 | 5.1 | 4.0 | 4.1 | 3.8 |
 | Windows Server 2025, 3.13 | Intel Xeon 6973P-C | 9.1 | 9.0 | 8.5 | 6.1 | 6.2 | 6.4 |
 
-**The import stays as it is.** Reading and folding take about 60% to 80% of the first import, and one stage does them alone. Only the insert, about 1 second here, can run at the same time. The search index is built after both. A thread gains nothing clear, because Python threads share one lock. A process saves 0.5 to 0.7 seconds on the first import and nothing clear on the second, and it would need its own handling of errors and Ctrl+C.
+**The import stays as it is.** Reading and folding take about 60% to 80% of the first import, and one stage does them alone. Only the insert, about 1 second here, can run at the same time. The search index is built after both. A thread gains nothing clear, because Python threads share one lock. A process saves 0.4 to 0.7 seconds on the first import and nothing clear on the second, and it would need its own handling of errors and Ctrl+C.
 
 To make the import faster, make reading and folding faster first.
 
