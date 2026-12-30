@@ -13,7 +13,7 @@ from tintrunk import export as export_module
 from tintrunk import pipeline
 from tintrunk.errors import TinTrunkError
 from tintrunk.export import Export
-from tintrunk.importers import IMPORTERS, Message, google_chat, json_reader, sms, telegram
+from tintrunk.importers import IMPORTERS, Message, google_chat, json_reader, sms, telegram, whatsapp
 
 
 def read(tmp_path: Path, name: str, files: dict[str, bytes]) -> tuple[str, list[Message]]:
@@ -42,6 +42,45 @@ def test_whatsapp_iphone(tmp_path: Path) -> None:
     files = trunkgen.whatsapp_iphone(trunkgen.CHAT)
     name, got = read(tmp_path, "WhatsApp Chat - Family (1).zip", files)
     assert (name, got[0].chat, texts(got)) == ("whatsapp", "Family", EXPECTED)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'Asha changed the group name from "Trip" to "Trip: Goa"',
+        "Asha changed the group name from “Trip: Goa” to “Trip”",
+        "Asha hat den Gruppennamen von „Trip“ zu „Trip: Goa“ geändert",
+        "Asha ändrade gruppnamnet från ”Trip” till ”Trip: Goa”",
+        "Asha a changé le nom du groupe de « Trip » à « Trip: Goa »",
+        "Asha将群组名称从“旅行”改为“旅行: 果阿”",
+        "Ashaがグループ名を「旅行: ゴア」に変更しました",
+        "Asha joined",
+    ],
+)
+def test_whatsapp_system_line(tmp_path: Path, line: str) -> None:
+    lines = [f"14/03/25, 9:05 pm - {line}", "14/03/25, 9:06 pm - Asha: hello"]
+    path = tmp_path / "WhatsApp Chat with A.txt"
+    path.write_text("\n".join(lines), encoding="utf-8")
+    with Export(path) as export:
+        assert texts(list(whatsapp.WhatsApp().read(export))) == [("Asha", "hello")]
+        assert export.skipped == {"system messages": 1}
+
+
+@pytest.mark.parametrize(
+    ("sender", "body"),
+    [
+        ('Ravi "RJ" Jain', 'he said "ok: fine"'),
+        ('Ravi "R: J" Jain', "hello"),
+        ("Asha", 'he said "ok: fine"'),
+        ("Asha", "“ok: fine”"),
+        ('5" Pete', 'that 6" pipe: "ok"'),
+        ('יו"ר דנה', 'שלום: "אוקיי"'),
+        ("Asha “", "hello: x"),
+    ],
+)
+def test_whatsapp_quote_signs(tmp_path: Path, sender: str, body: str) -> None:
+    files = trunkgen.whatsapp("A", [(trunkgen.START, sender, body)])
+    assert texts(read(tmp_path, "x.zip", files)[1]) == [(sender, body)]
 
 
 def test_whatsapp_attachment(tmp_path: Path) -> None:
